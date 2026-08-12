@@ -1,0 +1,23 @@
+# --- Python & Django Backend ---
+logistics-backend/venv/
+logistics-backend/env/
+logistics-backend/.venv/
+logistics-backend/__pychache__/
+logistics-backend/*.pyc
+logistics-backend/db.sqlite3
+logistics-backend/media/
+logistics-backend/.env/
+
+# --- React Native & Expo Frontend ---
+RiderApp/node_modules/
+RiderApp/.expo/
+RiderApp/dist/
+RiderApp/web-build/
+RiderApp/.env
+RiderApp/.env*.local
+
+# --- General System & IDE ---
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
