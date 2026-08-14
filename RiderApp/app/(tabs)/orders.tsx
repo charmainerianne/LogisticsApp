@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, View, ScrollView, TouchableOpacity, StatusBar, Modal, ActivityIndicator, RefreshControl } from 'react-native';
-import { Ionicons } from '@expo/vector-icons'
+import React, { useEffect, useState, useCallback } from 'react';
+import { StyleSheet, Text, View, ScrollView, TouchableOpacity, StatusBar, Modal, ActivityIndicator, RefreshControl, Alert } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import { fetchPendingOrders, acceptOrderApi } from '../../services/api';
 
 interface OrderRequest {
@@ -24,22 +25,22 @@ export default function OrdersScreen() {
   const [isAccepting, setIsAccepting] = useState(false);
 
   // Load orders from Django REST API
-  const loadOrders = async () => {
+  const loadOrders = useCallback (async () => {
     const data = await fetchPendingOrders();
     if (Array.isArray(data)) {
       setOrderRequests(data);
     }
     setLoading(false);
     setRefreshing(false);
-  };
+  }, []);
 
   useEffect(() => {
     loadOrders();
-  }, []);
+  }, [loadOrders]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    loadOrders;
+    loadOrders();
   };
 
   const openAcceptModal = (order: OrderRequest) => {
@@ -48,7 +49,9 @@ export default function OrdersScreen() {
   };
 
   const confirmAcceptOrder = async () => {
-    if (selectedOrder) {
+    if (!selectedOrder) return;
+    
+    try {
       setIsAccepting(true);
 
       // Call Django POST endpoint
@@ -56,11 +59,24 @@ export default function OrdersScreen() {
 
       if (result) {
         // Remove accepted order from local state
-      setOrderRequests((prev) => prev.filter((item) => item.id !== selectedOrder.id));
+        setOrderRequests((prev) => prev.filter((item) => item.id !== selectedOrder.id));
+        setIsModalVisible(false);
+        const acceptedId = selectedOrder.id;
+        setSelectedOrder(null);
+
+        // Navigate driver to active delivery screen
+        router.push({
+          pathname: '/delivery/[id]', 
+          params: { id: String(acceptedId)},
+        });
+      } else {
+        Alert.alert('Error', 'Unable to accept order.')
       }
+    } catch (error) {
+      console.error('Error accepting order:', error);
+      Alert.alert('Action Failed', 'Unable to accept this order. Please try again.');
+    } finally {
       setIsAccepting(false);
-      setIsModalVisible(false);
-      setSelectedOrder(null);
     }
   };
 
@@ -93,58 +109,71 @@ export default function OrdersScreen() {
         <Text style={styles.headerSubtitle}>{orderRequests.length} pending orders</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
+      <ScrollView 
+        contentContainerStyle={styles.scrollContainer} 
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#BC5454']} tintColor="#BC5454"/>
+        }
+      >
         {loading ? (
           <View style={styles.loaderCenter}>
             <ActivityIndicator size="large" color="#BC5454"/>
             <Text style={styles.loadingText}>Fetching order requests...</Text>
           </View>
         ) : orderRequests.length > 0 ? (
-          orderRequests.map((order) => (
-            <View key={order.id} style={styles.orderCard}>
-              <View style={styles.cardHeaderRow}>
-                <Text style={styles.customerName}>{order.buyerId}</Text>
-                {renderPaymentBadge(order.paymentMethod)}
-              </View>
-
-              <View style={styles.detailRow}>
-                <Ionicons name="location-outline" size={18} color="#7F8C8D" style={styles.iconMargin}/>
-                <Text style={styles.addressText}>{order.address}</Text>
-              </View>
-
-              <View style={styles.metricsRow}>
-                <View style={styles.metricItem}>
-                  <Ionicons name="cube-outline" size={16} color="#7F8C8D" style={styles.iconMargin}/>
-                  <Text style={styles.metricText}>{order.itemsCount} items</Text>
+          orderRequests.map((order) => {
+            const items = order.itemsCount;
+            const dist = order.distance;
+            const eta = order.estimatedTime;
+            const payment = order.paymentMethod;
+          
+            return (
+              <View key={order.id} style={styles.orderCard}>
+                <View style={styles.cardHeaderRow}>
+                  <Text style={styles.customerName}>{order.buyerId}</Text>
+                  {renderPaymentBadge(payment)}
                 </View>
 
-                <View style={styles.metricItem}>
-                  <Ionicons name="navigate-outline" size={16} color="#7F8C8D" style={styles.iconMargin}/>
-                  <Text style={styles.metricText}>{order.distance}</Text>
+                <View style={styles.detailRow}>
+                  <Ionicons name="location-outline" size={18} color="#7F8C8D" style={styles.iconMargin}/>
+                  <Text style={styles.addressText}>{order.address}</Text>
                 </View>
 
-                <View style={styles.metricItem}>
-                  <Ionicons name="time-outline" size={16} color="#7F8C8D" style={styles.iconMargin}/>
-                  <Text style={styles.metricText}>{order.estimatedTime}</Text>
-                </View>
-              </View>
+                <View style={styles.metricsRow}>
+                  <View style={styles.metricItem}>
+                    <Ionicons name="cube-outline" size={16} color="#7F8C8D" style={styles.iconMargin}/>
+                    <Text style={styles.metricText}>{items} items</Text>
+                  </View>
 
-              <TouchableOpacity
-                style={styles.acceptButton}
-                onPress={() => openAcceptModal(order)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.acceptButtonText}>Accept Order</Text>
-              </TouchableOpacity>
+                  <View style={styles.metricItem}>
+                    <Ionicons name="navigate-outline" size={16} color="#7F8C8D" style={styles.iconMargin}/>
+                    <Text style={styles.metricText}>{dist}</Text>
+                  </View>
+
+                  <View style={styles.metricItem}>
+                    <Ionicons name="time-outline" size={16} color="#7F8C8D" style={styles.iconMargin}/>
+                    <Text style={styles.metricText}>{eta}</Text>
+                  </View>
+                </View>
+
+                <TouchableOpacity
+                  style={styles.acceptButton}
+                  onPress={() => openAcceptModal(order)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.acceptButtonText}>Accept Order</Text>
+                </TouchableOpacity>
             </View>
-          ))
-        ) : (
-          <View style={styles.emptyContainer}>
-            <Ionicons name="checkmark-circle-outline" size={60} color="#2ECC71"/>
-            <Text style={styles.emptyTitle}>All Caught Up!</Text>
-            <Text style={styles.emptySubtitle}>No pending order requests available right neow.</Text>
-          </View>
-        )}
+          );
+        })
+      ) : (
+        <View style={styles.emptyContainer}>
+          <Ionicons name="checkmark-circle-outline" size={60} color="#2ECC71"/>
+          <Text style={styles.emptyTitle}>All Caught Up!</Text>
+          <Text style={styles.emptySubtitle}>No pending order requests available right neow.</Text>
+        </View>
+      )}
       </ScrollView>
 
       {/* Confirmation Modal */}
@@ -209,11 +238,12 @@ export default function OrdersScreen() {
                 style={styles.confirmModalButton}
                 onPress={confirmAcceptOrder}
                 activeOpacity={0.8}
+                disabled={isAccepting}
               >
                 {isAccepting ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                <Text style={styles.confirmModalText}>Confirm</Text>
+                  <Text style={styles.confirmModalText}>Confirm</Text>
                 )}
               </TouchableOpacity>
             </View>

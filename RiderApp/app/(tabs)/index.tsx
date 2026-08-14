@@ -1,19 +1,13 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { StyleSheet, Text, View, ScrollView, TouchableOpacity, Platform, StatusBar, Alert, Modal, Dimensions, ActivityIndicator } from 'react-native';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { StyleSheet, Text, View, ScrollView, TouchableOpacity, Platform, StatusBar, Alert, Modal, Dimensions, ActivityIndicator, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
-import { updateRiderLocationApi } from '../../services/api';
-import { updateOrderStatusApi } from '../../services/api';
+import { useFocusEffect, router } from 'expo-router';
+import { ActiveDelivery, DeliveryStep } from '../../types/delivery';
+import { fetchActiveDeliveryApi, updateRiderLocationApi } from '../../services/api';
 
 const { width, height } = Dimensions.get('window');
-
-interface ActiveOrder {
-  id: number | string;
-  buyerId: string;
-  address: string;
-  status: 'ACCEPTED' | 'IN_TRANSIT' | 'DELIVERED';
-}
 
 export default function HomeScreen() {
   // Time Clock State
@@ -29,9 +23,10 @@ export default function HomeScreen() {
   const locationSubscriptionRef = useRef<Location.LocationSubscription | null>(null);
   const [addressName, setAddressName] = useState<string>('Fetching address...');
 
-  // Orders
-  const [activeOrder, setActiveOrder] = useState<ActiveOrder | null>(null);
-  const [updatingStatus, setUpdatingStatus] = useState(false);
+  // Active delivery deets
+  const [delivery, setDelivery] = useState<ActiveDelivery | null>(null);
+  const [loadingDelivery, setLoadingDelivery] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   // Effect to handle the timer
   useEffect(() => {
@@ -54,6 +49,30 @@ export default function HomeScreen() {
       }
     }
   }, []);
+
+  // Fetch active delivery from django
+  const loadActiveDelivery = async () => {
+    try {
+      const data = await fetchActiveDeliveryApi();
+      setDelivery(data);
+    } catch (err) {
+      console.error('Failed to load active delivery:', err);
+    } finally {
+      setLoadingDelivery(false);
+      setRefreshing(false);
+    }
+  };
+
+  useFocusEffect(
+    useCallback(() => {
+      loadActiveDelivery();
+    }, [])
+  );
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    loadActiveDelivery();
+  };
 
   const formatTimer = (totalSeconds: number) => {
     const hrs = Math.floor(totalSeconds / 3600).toString().padStart(2, '0');
@@ -156,25 +175,8 @@ export default function HomeScreen() {
           } catch (apiErr) {
             console.log('Django location sync error:', apiErr);
           }
-
-          try {
-            const updatedGeocode = await Location.reverseGeocodeAsync({
-              latitude: newLocation.coords.latitude,
-              longitude: newLocation.coords.longitude,
-            });
-            if (updatedGeocode.length > 0) {
-              const place = updatedGeocode[0];
-              const formatted = [place.streetNumber, place.street || place.name, place.city]
-                .filter(Boolean)
-                .join(' ');
-              setAddressName(formatted || `${place.city || 'Cebu'}, Philippines`);
-            }
-          } catch (e) {
-            console.log('Geocoding update error', e);
-          }
         }
       );
-
     } catch (error) {
       console.error("GPS Tracking Initialization Error", error);
     }
@@ -186,25 +188,6 @@ export default function HomeScreen() {
       locationSubscriptionRef.current.remove();
     }
   };
-
-  const handleUpdateStatus = async (nextStatus: 'IN_TRANSIT' | 'DELIVERED') => {
-    if (!activeOrder) return;
-
-    setUpdatingStatus(true);
-    const result = await updateOrderStatusApi(activeOrder.id, nextStatus);
-
-    if (result) {
-      if (nextStatus === 'DELIVERED') {
-        // Clear active order
-        setActiveOrder(null);
-        Alert.alert('delivery Completed!', 'Order has been delivered and recorded in History.');
-      } else {
-        // Update active order
-        setActiveOrder((prev) => prev ? { ...prev, status: nextStatus } : null);
-      }
-    }
-    setUpdatingStatus(false);
-  };
   
   return (
     <View style={styles.container}>
@@ -212,11 +195,22 @@ export default function HomeScreen() {
 
       {/* Heading */}
       <View style={styles.headerBanner}>
-        <Text style={styles.headerTitle}>Welcome, Alex Rodriguez!</Text>
+        <Text style={styles.headerTitle}>Welcome, Rider!</Text>
         <Text style={styles.headerSubtitle}>Rider Portal</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
+      <ScrollView 
+        contentContainerStyle={styles.scrollContainer} 
+        showsVerticalScrollIndicator={false}
+        refreshControl = {
+          <RefreshControl 
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={['#BC5454']}
+            tintColor="#BC5454"
+            />
+          }
+        >
         {/* Time Clock */}
         <View style={styles.clockCard}>
           <View style={styles.clockHeaderRow}>
@@ -257,68 +251,73 @@ export default function HomeScreen() {
         <View style={styles.metricsRow}>
           <View style={styles.metricCard}>
             <Text style={styles.metricLabel}>Today's Deliveries</Text>
-            <Text style={styles.metricNumber}>0</Text>
+            <Text style={styles.metricNumber}>{delivery ? '1' : '0'}</Text>
           </View>
           <View style={styles.metricCard}>
-            <Text style={styles.metricLabel}>Pending Orders</Text>
-            <Text style={styles.metricNumber}>0</Text>
+            <Text style={styles.metricLabel}>Active Tasks</Text>
+            <Text style={styles.metricNumber}>{delivery ? '1' : '0'}</Text>
           </View>
         </View>
 
-        {/* Active deliveries */}
-        <Text style={styles.sectionHeading}>Active Deliveries</Text>
-
-        <View style={styles.deliveryCard}>
-          <Text style={styles.customerName}>Sarah Johnson</Text>
-          <View style={styles.detailRow}>
-            <Ionicons name="location-outline" size={16} color="#7F8CBD" style={{ marginRight: 6 }} />
-            <Text style={styles.detailText}>123 Sikatuna, Cebu City</Text>
-          </View>
-          <View style={styles.footerRow}>
-            <View style={styles.row}>
-              <Ionicons name="cube-outline" size={16} color="#7F8CBD" style={{ marginRight: 6 }} />
-              <Text style={styles.detailText}>3 items</Text>
-            </View>
-            <View style={[styles.paymentBadge, { backgroundColor: '#E8F8F5' }]}>
-              <Text style={{ color: '#2ECC71', fontSize: 11, fontWeight: 'bold' }}>COD</Text>
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.deliveryCard}>
-          <Text style={styles.customerName}>John Smith</Text>
-          <View style={styles.detailRow}>
-            <Ionicons name="location-outline" size={16} color="#7F8CBD" style={{ marginRight: 6 }} />
-            <Text style={styles.detailText}>123 Maxilom, Cebu City</Text>
-          </View>
-          <View style={styles.footerRow}>
-            <View style={styles.row}>
-              <Ionicons name="cube-outline" size={16} color="#7F8CBD" style={{ marginRight: 6 }} />
-              <Text style={styles.detailText}>2 items</Text>
-            </View>
-            <View style={[styles.paymentBadge, { backgroundColor: '#EBF5FB' }]}>
-              <Text style={{ color: '#3498DB', fontSize: 11, fontWeight: 'bold' }}>GCASH</Text>
-            </View>
-            <View style={styles.attemptRow}>
-              <Ionicons name="alert-circle-outline" size={14} color="#E67E22" style={{ marginRight: 4 }} />
-              <Text style={styles.attemptText}>Attempt 2/3</Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Geolocation Tracker */}
         <TouchableOpacity style={styles.locationCard} onPress={handleLocationPress} activeOpacity={0.9}>
           <View style={styles.row}>
-            <Ionicons name="location" size={24} color="#BC5454" style={{ marginRight: 12 }} />
+            <Ionicons name="location" size={24} color="#BC5454" style={{ marginRight: 12 }}/>
             <View>
-              <Text style={styles.locationTitle}>Current Location</Text>
-              <Text style={styles.locationSubtitle}>Location services active</Text>
+              <Text style={styles.locationTitle}>Current Location Tracker</Text>
+              <Text style={styles.locationSubtitle}>Tap to view current location</Text>
             </View>
           </View>
         </TouchableOpacity>
 
+        {/* Active deliveries summary */}
+        <Text style={styles.sectionHeading}>Active Deliveries</Text>
+
+        {loadingDelivery ? (
+          <View style={styles.loaderBox}>
+            <ActivityIndicator size="small" color="#BC5454"/>
+            <Text style={styles.loaderBoxText}>Checking active deliveries...</Text>
+          </View>
+        ) : delivery ? (
+          <TouchableOpacity
+            style={styles.activeBannerCard}
+            onPress={() => router.push({ pathname: '/delivery/[id]', params: { id: String(delivery.id) } })}
+          >
+            <View style={styles.activeBannerHeader}>
+              <View style={styles.row}>
+                <Ionicons name="bicycle" size={22} color="#BC5454" style={{ marginRight: 8 }}/>
+                <Text style={styles.activeBannerTitle}>Order #{delivery.id} in Progress</Text>
+              </View>
+              <View style={styles.activeStatusBadge}>
+                <Text style={styles.activeStatusBadgeText}>{delivery.step}</Text>
+              </View>
+            </View>
+
+            <View style={styles.detailRow}>
+              <Ionicons name="person-outline" size={16} color="#7F8C8D" style={{ marginRight: 6 }}/>
+              <Text style={styles.detailText}>
+                {delivery.step === 'ACCEPTED' || delivery.step === 'ARRIVED_AT_ARTIST'
+                  ? `Pickup: $delivery.artist?.name || 'Artist'}`
+                  : `Drop-off: ${delivery.buyer?.name || 'Customer'}`}
+              </Text>
+            </View>
+
+            <View style={styles.resumeButton}>
+              <Text style={styles.resumeButtonText}>Open Delivery Details</Text>
+              <Ionicons name="arrow-forward" size={16} color="#BC5454"/>
+            </View>
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.emptyDeliveryCard}>
+            <Ionicons name="bicycle-outline" size={48} color="#BDC3C7" />
+            <Text style={styles.emptyDeliveryTitle}>No Active Delivery</Text>
+            <Text style={styles.emptyDeliverySubtitle}>
+              Accept an order from the Orders tab to begin a delivery.
+            </Text>
+          </View>
+        )}
       </ScrollView>
 
+      {/* Map Modal */}
       <Modal visible={showMap} animationType="slide" transparent={true} onRequestClose={closeMapModal}>
         <View style={styles.mapContainer}>
           <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF"/>
@@ -356,7 +355,7 @@ export default function HomeScreen() {
               >
                 {/* Vehicle Marker Icon*/}
                 <View style={styles.markerContainer}>
-                  <Ionicons name="bicycle" size={26} color="#FFFFFF"/>
+                  <Ionicons name="bicycle" size={24} color="#FFFFFF"/>
                 </View>
               </Marker>
             </MapView>
@@ -368,7 +367,7 @@ export default function HomeScreen() {
           )}
 
           {/* Floating button */}
-          {location && MapView && (
+          {location && (
             <TouchableOpacity
               style={styles.recenterFloatingBtn}
               onPress={() => {
@@ -397,6 +396,7 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 24, fontWeight: 'bold', color: '#FFFFFF' },
   headerSubtitle: { fontSize: 13, color: '#F5EFEB', marginTop: 2 },
   scrollContainer: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 30 },
+  
   clockCard: { backgroundColor: '#FFFDF6', borderWidth: 1, borderColor: '#FADBD8', borderRadius: 12, padding: 16, marginBottom: 16 },
   clockHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   clockCardTitle: { fontSize: 16, fontWeight: 'bold', color: '#BC5454' },
@@ -413,22 +413,74 @@ const styles = StyleSheet.create({
   buttonIn: { backgroundColor: '#BC5454' },
   buttonOut: { backgroundColor: '#7F8C8D' },
   clockButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: 'bold' },
+  
   metricsRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 20 },
   metricCard: { backgroundColor: '#F8F9FA', borderRadius: 10, padding: 16, width: '48%', borderWidth: 1, borderColor: '#EAEDED' },
   metricLabel: { fontSize: 13, color: '#7F8C8D', marginBottom: 6 },
   metricNumber: { fontSize: 28, fontWeight: 'bold', color: '#BC5454' },
+  
+  locationCard: { backgroundClip: '#FFFFFF', borderRadius:10, padding: 16, marginBottom: 20, borderWidth: 1, borderColor: '#EAEDED'},
+  locationTitle: { fontSize: 15, fontWeight: 'bold', color: '#BC5454'},
+  locationSubtitle: { fontSize: 13, color: '#7F8C8D', marginTop: 2 },
+  
   sectionHeading: { fontSize: 16, fontWeight: 'bold', color: '#BC5454', marginBottom: 12 },
-  deliveryCard: { backgroundColor: '#FFFFFF', borderRadius: 10, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#F2F3F4' },
-  customerName: { fontSize: 16, fontWeight: 'bold', color: '#BC5454', marginBottom: 8 },
+  activeBannerCard: {
+    backgroundColor: '#FFFDF6',
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: "#FADBD8",
+    marginBottom: 16,
+    elevation: 2,
+    shadowColor: '#BD5454',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4
+  },
+  activeBannerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10
+  },
+  activeBannerTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#BC5454'
+  },
+  activeStatusBadge: {
+    backgroundColor: '#FADBD8',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6
+  },
+  activeStatusBadgeText: {
+    color: '#BC5454',
+    fontSize: 11,
+    fontWeight: 'bold'
+  },
+  resumeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    borderTopWidth: 1,
+    borderTopColor: '#FADBD8',
+    paddingTop: 10
+  },
+  resumeButtonText: {
+    color: '#BC5454',
+    fontWeight: 'bold',
+    fontSize: 13,
+    marginRight: 4
+  },
   detailRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
   detailText: { fontSize: 14, color: '#34495E' },
-  footerRow: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
-  paymentBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 4, marginLeft: 12 },
-  attemptRow: { flexDirection: 'row', alignItems: 'center', marginLeft: 'auto' },
-  attemptText: { color: '#E67E22', fontSize: 12, fontWeight: '600' },
-  locationCard: { backgroundColor: '#FFFFFF', borderRadius: 10, padding: 16, marginTop: 8, borderWidth: 1, borderColor: '#F2F3F4', elevation: 1 },
-  locationTitle: { fontSize: 15, fontWeight: 'bold', color: '#BC5454' },
-  locationSubtitle: { fontSize: 13, color: '#7F8C8D', marginTop: 2 },
+  
+  emptyDeliveryCard: { backgroundColor: '#FFFFFF', borderRadius: 12, padding: 24, alignItems: 'center', borderWidth: 1, borderColor: '#EAEDED', marginBottom: 16 },
+  emptyDeliveryTitle: { fontSize: 16, fontWeight: 'bold', color: '#7F8C8D', marginTop: 10 },
+  emptyDeliverySubtitle: { fontSize: 13, color: '#BDC3C7', textAlign: 'center', marginTop: 4, paddingHorizontal: 10 },
+  loaderBox: { padding: 24, alignItems: 'center' },
+  loaderBoxText: { marginTop: 8, color: '#7F8C8D', fontSize: 13 },
 
   mapContainer: {flex: 1, backgroundColor: '#FFFFFF' },
   modalHeader: {

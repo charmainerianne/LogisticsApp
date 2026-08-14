@@ -21,3 +21,6 @@ RiderApp/.env*.local
 .DS_Store
 Thumbs.db
 *.log
+
+___psycache__/
+*.pyc
